@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>مولّد أوراق التصحيح الآلي وتوزيع اللجان</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Tajawal & Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
+    <!-- SheetJS for reading Excel files locally -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <!-- JsBarcode for real student ID barcodes -->
+    <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"></script>
+    <!-- FontAwesome for icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        body {
+            font-family: 'Tajawal', 'Inter', sans-serif;
+            background-color: #f1f5f9;
+        }
+        .font-en {
+            font-family: 'Inter', 'Tajawal', sans-serif;
+        }
+
+        /* A4 Sheet Styling */
+        .omr-page {
+            width: 210mm;
+            min-height: 297mm;
+            padding: 8mm 10mm;
+            margin: 0 auto 24px auto;
+            background: white;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.08);
+            position: relative;
+            box-sizing: border-box;
+            page-break-after: always;
+            break-after: page;
+        }
+
+        /* Small clean bubbles matching the official sheet */
+        .bubble-sm {
+            width: 15.5px;
+            height: 15.5px;
+            border: 0.9px solid #000;
+            border-radius: 50%;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 8.5px;
+            font-weight: 700;
+            color: #000;
+            background: #fff;
+            line-height: 1;
+        }
+
+        .bubble-lg {
+            width: 19px;
+            height: 19px;
+            border: 1.1px solid #000;
+            border-radius: 50%;
+            display: inline-block;
+            background: #fff;
+        }
+
+        .lined-box {
+            border: 0.9px solid #000;
+            width: 100%;
+            height: 112.5mm;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-evenly;
+            overflow: hidden;
+        }
+        .lined-box-row {
+            width: 100%;
+            flex: 1;
+            border-bottom: 0.75px solid #334155;
+            box-sizing: border-box;
+        }
+        .lined-box-row:last-child {
+            border-bottom: none;
+        }
+
+        /* Print Settings */
+        @media print {
+            body {
+                background: white !important;
+                margin: 0 !important;
+                padding: 0 !important;
+            }
+            .no-print {
+                display: none !important;
+            }
+            #preview-container {
+                padding: 0 !important;
+                margin: 0 !important;
+            }
+            .omr-page {
+                box-shadow: none !important;
+                margin: 0 !important;
+                width: 100% !important;
+                height: 297mm !important;
+                min-height: 297mm !important;
+                padding: 8mm 10mm !important;
+                border: none !important;
+            }
+            @page {
+                size: A4 portrait;
+                margin: 0;
+            }
+        }
+    </style>
+</head>
+<body class="text-slate-800">
+
+    <!-- Top Control Panel (Hidden during Print) -->
+    <header class="no-print bg-white border-b border-slate-200 sticky top-0 z-50 shadow-sm">
+        <div class="max-w-7xl mx-auto px-4 py-4">
+            <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                <div class="flex items-center gap-3">
+                    <div class="w-11 h-11 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-xl shadow-md">
+                        <i class="fa-solid fa-file-signature"></i>
+                    </div>
+                    <div>
+                        <h1 class="text-xl font-extrabold text-slate-900">مولّد أوراق التصحيح الآلي (OMR)</h1>
+                        <p class="text-xs text-slate-500">توزيع اللجان بأسماء الطلاب (عربي أ ب ج د / إنجليزي A B C D) وحفظها PDF</p>
+                    </div>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                    <button onclick="loadSampleData()" class="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold transition flex items-center gap-2">
+                        <i class="fa-solid fa-flask"></i>
+                        تحميل بيانات تجريبية
+                    </button>
+                    <button onclick="window.print()" id="print-btn" class="px-5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-md transition flex items-center gap-2">
+                        <i class="fa-solid fa-print"></i>
+                        حفظ كملف PDF / طباعة
+                    </button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Configuration Area (Hidden during Print) -->
+    <main class="no-print max-w-7xl mx-auto px-4 py-6">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            
+            <!-- Step 1: Upload Excel -->
+            <div class="lg:col-span-5 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                <h2 class="text-base font-bold text-slate-800 mb-3 flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-indigo-100 text-indigo-700 text-xs flex items-center justify-center">1</span>
+                    رفع ملف الإكسل (بيانات الطلاب)
+                </h2>
+                
+                <label class="flex flex-col items-center justify-center w-full h-28 border-2 border-dashed border-indigo-300 rounded-xl cursor-pointer bg-indigo-50/40 hover:bg-indigo-50 transition mb-4">
+                    <div class="flex flex-col items-center justify-center pt-4 pb-4">
+                        <i class="fa-solid fa-file-excel text-3xl text-emerald-600 mb-2"></i>
+                        <p class="text-sm font-bold text-slate-700">اضغط هنا لاختيار ملف الإكسل</p>
+                        <p class="text-xs text-slate-500 mt-0.5" id="file-name-label">يدعم .xlsx, .xls, .csv</p>
+                    </div>
+                    <input type="file" id="excel-input" accept=".xlsx,.xls,.csv" class="hidden" onchange="handleExcelUpload(event)">
+                </label>
+
+                <!-- Column Mapping (Shows after file load) -->
+                <div id="mapping-section" class="hidden grid grid-cols-2 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1">عمود اسم الطالب</label>
+                        <select id="col-name" onchange="renderSheets()" class="w-full text-xs p-2 rounded-lg border border-slate-300 bg-white"></select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1">عمود رقم الجلوس / الهوية</label>
+                        <select id="col-id" onchange="renderSheets()" class="w-full text-xs p-2 rounded-lg border border-slate-300 bg-white"></select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1">عمود الفصل / الصف</label>
+                        <select id="col-class" onchange="renderSheets()" class="w-full text-xs p-2 rounded-lg border border-slate-300 bg-white"></select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1">عمود اللجنة</label>
+                        <select id="col-committee" onchange="renderSheets()" class="w-full text-xs p-2 rounded-lg border border-slate-300 bg-white"></select>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Step 2: Sheet Settings -->
+            <div class="lg:col-span-7 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                <h2 class="text-base font-bold text-slate-800 mb-3 flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-indigo-100 text-indigo-700 text-xs flex items-center justify-center">2</span>
+                    إعدادات الورقة ونوع النموذج
+                </h2>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1">لغة النموذج والخيارات</label>
+                        <select id="sheet-lang" onchange="renderSheets()" class="w-full text-sm p-2.5 rounded-lg border border-slate-300 bg-slate-50 font-bold focus:ring-2 focus:ring-indigo-500">
+                            <option value="ar">عربي (أ ، ب ، ج ، د)</option>
+                            <option value="en">English (A, B, C, D)</option>
+                        </select>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1">عدد أسئلة (اختر)</label>
+                        <input type="number" id="question-count" value="30" min="0" max="60" oninput="renderSheets()" class="w-full text-sm p-2.5 rounded-lg border border-slate-300 bg-slate-50 font-bold focus:ring-2 focus:ring-indigo-500">
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1">عدد أسئلة (صح وخطأ)</label>
+                        <input type="number" id="tf-count" value="10" min="0" max="30" oninput="renderSheets()" class="w-full text-sm p-2.5 rounded-lg border border-slate-300 bg-slate-50 font-bold focus:ring-2 focus:ring-indigo-500">
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1">أعلى درجة للمقالي (0 لإخفائه)</label>
+                        <input type="number" id="subj-max" value="10" min="0" max="20" oninput="renderSheets()" class="w-full text-sm p-2.5 rounded-lg border border-slate-300 bg-slate-50 font-bold focus:ring-2 focus:ring-indigo-500">
+                    </div>
+
+                    <div class="flex items-end">
+                        <label class="flex items-center gap-2 cursor-pointer p-2.5 bg-slate-50 rounded-lg border border-slate-200 w-full">
+                            <input type="checkbox" id="subj-fractions" checked onchange="renderSheets()" class="w-4 h-4 text-indigo-600 rounded">
+                            <span class="text-xs font-bold text-slate-700">إظهار الكسور (.25 / .5 / .75)</span>
+                        </label>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1">اسم المدرسة</label>
+                        <input type="text" id="school-name" value="ثانوية الأمير عبدالمجيد بن عبدالعزيز" oninput="renderSheets()" class="w-full text-sm p-2.5 rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500">
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1">إدارة التعليم</label>
+                        <input type="text" id="edu-dept" value="الإدارة العامة للتعليم بالرياض" oninput="renderSheets()" class="w-full text-sm p-2.5 rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500">
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1">اسم المادة (اتركه فارغاً للكتابة اليدوية)</label>
+                        <input type="text" id="subject-name" value="" placeholder="مثال: اللغة الإنجليزية" oninput="renderSheets()" class="w-full text-sm p-2.5 rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500">
+                    </div>
+
+                    <div class="flex items-end">
+                        <label class="flex items-center gap-2 cursor-pointer p-2.5 bg-slate-50 rounded-lg border border-slate-200 w-full">
+                            <input type="checkbox" id="sort-by-committee" checked onchange="renderSheets()" class="w-4 h-4 text-indigo-600 rounded">
+                            <span class="text-xs font-bold text-slate-700">ترتيب حسب اللجنة تلقائياً</span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Summary Bar -->
+                <div class="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                    <span id="status-text" class="font-bold text-indigo-700">
+                        <i class="fa-solid fa-circle-info ml-1"></i>
+                        بانتظار رفع ملف الإكسل أو الضغط على "تحميل بيانات تجريبية"
+                    </span>
+                    <span id="sheets-count-badge" class="hidden px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 font-bold">0 ورقة جاهزة</span>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Notification Toast (Instead of alert) -->
+    <div id="toast" class="no-print fixed bottom-6 left-6 bg-slate-900 text-white px-5 py-3 rounded-xl shadow-xl text-sm font-bold transform translate-y-24 opacity-0 transition-all duration-300 z-50 flex items-center gap-2">
+        <i class="fa-solid fa-check-circle text-emerald-400"></i>
+        <span id="toast-msg"></span>
+    </div>
+
+    <!-- Preview Container where A4 Pages are Rendered -->
+    <section id="preview-container" class="py-4 px-2 overflow-x-auto"></section>
+
+    <script>
+        let studentsData = [];
+        let excelHeaders = [];
+
+        // Show friendly toast message
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            document.getElementById('toast-msg').textContent = msg;
+            toast.classList.remove('translate-y-24', 'opacity-0');
+            setTimeout(() => {
+                toast.classList.add('translate-y-24', 'opacity-0');
+            }, 3000);
+        }
+
+        // Load sample data for instant preview
+        function loadSampleData() {
+            studentsData = [
+                { 'اسم الطالب': 'أسامة وسيم قائد علي قحطان', 'رقم الطالب': '4790227179', 'الصف': 'أول ثانوي', 'الفصل': '1', 'اللجنة': '1' },
+                { 'اسم الطالب': 'خالد سعود الدوسري', 'رقم الطالب': '1042288310', 'الصف': 'أول ثانوي', 'الفصل': '1', 'اللجنة': '1' },
+                { 'اسم الطالب': 'فهد عبدالعزيز الشمري', 'رقم الطالب': '1042399125', 'الصف': 'أول ثانوي', 'الفصل': '2', 'اللجنة': '2' }
+            ];
+            excelHeaders = ['اسم الطالب', 'رقم الطالب', 'الصف', 'الفصل', 'اللجنة'];
+            document.getElementById('file-name-label').textContent = 'بيانات تجريبية (3 طلاب)';
+            populateColumnSelectors();
+            renderSheets();
+            showToast('تم تحميل النموذج الرسمي بالبيانات التجريبية!');
+        }
+
+        // Handle Excel file upload using SheetJS
+        function handleExcelUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            document.getElementById('file-name-label').textContent = file.name;
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const data = new Uint8Array(e.target.result);
+                    const workbook = XLSX.read(data, { type: 'array' });
+                    const firstSheetName = workbook.SheetNames[0];
+                    const worksheet = workbook.Sheets[firstSheetName];
+                    const json = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+
+                    if (json.length === 0) {
+                        showToast('الملف فارغ! يرجى التأكد من وجود بيانات.');
+                        return;
+                    }
+
+                    studentsData = json;
+                    excelHeaders = Object.keys(json[0]);
+                    populateColumnSelectors();
+                    renderSheets();
+                    showToast(`تم استيراد ${json.length} طالب بنجاح!`);
+                } catch (err) {
+                    showToast('حدث خطأ أثناء قراءة الملف. تأكد أنه بصيغة Excel صحيحة.');
+                }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        // Auto-detect and populate column dropdowns
+        function populateColumnSelectors() {
+            document.getElementById('mapping-section').classList.remove('hidden');
+            const selects = [
+                { id: 'col-name', keywords: ['اسم', 'الاسم', 'طالب', 'name', 'student'] },
+                { id: 'col-id', keywords: ['جلوس', 'هوية', 'رقم', 'id', 'seat', 'no'] },
+                { id: 'col-class', keywords: ['فصل', 'صف', 'شعبة', 'class', 'grade'] },
+                { id: 'col-committee', keywords: ['لجنة', 'قاعة', 'committee', 'room', 'hall'] }
+            ];
+
+            selects.forEach(sel => {
+                const el = document.getElementById(sel.id);
+                if (!el) return;
+                el.innerHTML = excelHeaders.map(h => `<option value="${h}">${h}</option>`).join('');
+                const match = excelHeaders.find(h => sel.keywords.some(k => h.toLowerCase().includes(k)));
+                if (match) el.value = match;
+            });
+        }
+
+        // Render all A4 OMR Sheets matching the uploaded official layout
+        function renderSheets() {
+            const container = document.getElementById('preview-container');
+            if (studentsData.length === 0) return;
+
+            const lang = document.getElementById('sheet-lang').value;
+            const qCount = Math.max(0, Math.min(60, parseInt(document.getElementById('question-count').value, 10) || 0));
+            const tfCount = Math.max(0, Math.min(30, parseInt(document.getElementById('tf-count').value, 10) || 0));
+            const subjMax = Math.max(0, Math.min(20, parseInt(document.getElementById('subj-max').value, 10) || 0));
+            const includeFractions = document.getElementById('subj-fractions').checked;
+            const schoolName = document.getElementById('school-name').value || 'ثانوية الأمير عبدالمجيد بن عبدالعزيز';
+            const eduDept = document.getElementById('edu-dept').value || 'الإدارة العامة للتعليم بالرياض';
+            const subjectName = document.getElementById('subject-name').value || '';
+            const sortByCommittee = document.getElementById('sort-by-committee').checked;
+
+            const colName = document.getElementById('col-name').value;
+            const colId = document.getElementById('col-id').value;
+            const colClass = document.getElementById('col-class').value;
+            const colCommittee = document.getElementById('col-committee').value;
+
+            let list = [...studentsData];
+            if (sortByCommittee && colCommittee) {
+                list.sort((a, b) => {
+                    const commA = String(a[colCommittee] ?? '');
+                    const commB = String(b[colCommittee] ?? '');
+                    const commDiff = commA.localeCompare(commB, 'ar', { numeric: true });
+                    if (commDiff !== 0) return commDiff;
+                    return String(a[colName] ?? '').localeCompare(String(b[colName] ?? ''), 'ar');
+                });
+            }
+
+            const options = lang === 'ar' ? ['أ', 'ب', 'ج', 'د'] : ['A', 'B', 'C', 'D'];
+            const tfOptions = lang === 'ar' ? ['ص', 'خ'] : ['T', 'F'];
+            const tfTitle = lang === 'ar' ? 'صح / خطأ' : 'True/False';
+            const chooseTitle = lang === 'ar' ? 'اختر الإجابة الصحيحة' : 'Choose';
+
+            // Dynamic Subjective scores array (descending from subjMax down to 0)
+            const subjScores = [];
+            if (subjMax > 0) {
+                for (let s = subjMax; s >= 1; s--) {
+                    subjScores.push(String(s));
+                }
+                if (includeFractions) {
+                    subjScores.push('.75', '.5', '.25');
+                }
+                subjScores.push('0');
+            }
+
+            let html = '';
+            list.forEach((student, idx) => {
+                const sName = student[colName] ?? '';
+                const sId = String(student[colId] ?? '0000000000').trim();
+                const sClass = student[colClass] ?? '';
+                const sComm = student[colCommittee] ?? '';
+                const barcodeId = `barcode-${idx}`;
+                // Build True/False section dynamically (perfect vertical alignment with CSS Grid)
+                let tfRows = '';
+                for (let i = 1; i <= tfCount; i++) {
+                    const firstCircle = lang === 'ar' ? tfOptions[1] : tfOptions[0];
+                    const secondCircle = lang === 'ar' ? tfOptions[0] : tfOptions[1];
+                    tfRows += `
+                        <div class="grid grid-cols-[24px_24px_24px] items-center justify-items-center py-[3.5px]" dir="ltr">
+                            <span class="text-xs font-bold font-en tabular-nums justify-self-center">${i}</span>
+                            <span class="bubble-sm">${firstCircle}</span>
+                            <span class="bubble-sm">${secondCircle}</span>
+                        </div>
+                    `;
+                }
+
+                // Build Choose section in 3 columns dynamically
+                let chooseCols = '';
+                if (qCount > 0) {
+                    const perCol = Math.ceil(qCount / 3);
+                    for (let c = 0; c < 3; c++) {
+                        const start = c * perCol + 1;
+                        const end = Math.min(start + perCol - 1, qCount);
+                        if (start > qCount) continue;
+
+                        let qRows = '';
+                        for (let q = start; q <= end; q++) {
+                            qRows += `
+                                <div class="flex items-center gap-2 py-[3.5px]" dir="${lang === 'ar' ? 'rtl' : 'ltr'}">
+                                    <span class="text-xs font-bold w-5 text-center font-en">${q}</span>
+                                    <div class="flex items-center gap-1.5">
+                                        ${options.map(opt => `<span class="bubble-sm">${opt}</span>`).join('')}
+                                    </div>
+                                </div>
+                            `;
+                        }
+                        chooseCols += `<div>${qRows}</div>`;
+                    }
+                }
+
+                // Build Subjective row dynamically
+                const subjHtml = subjScores.map(sc => `
+                    <div class="flex flex-col items-center gap-1">
+                        <span class="text-[11px] font-bold font-en">${sc}</span>
+                        <span class="bubble-lg"></span>
+                    </div>
+                `).join('');
+
+                html += `
+                    <div class="omr-page" dir="rtl">
+                        <!-- Top Official Header -->
+                        <div class="flex items-start justify-between mb-1">
+                            <!-- Right: Ministry & School Info -->
+                            <div class="text-center text-[10.5px] font-bold leading-snug text-black w-1/3 pt-2">
+                                <div>المملكة العربية السعودية</div>
+                                <div>وزارة التعليم</div>
+                                <div>${eduDept}</div>
+                                <div class="mt-0.5">${schoolName}</div>
+                            </div>
+
+                            <!-- Center: Exact Ministry of Education Dotted Logo & Absent Bubble -->
+                            <div class="flex flex-col items-center justify-center w-1/3 pt-2">
+                                <svg viewBox="0 0 180 65" class="w-32 h-12 mb-1" xmlns="http://www.w3.org/2000/svg">
+                                    <g fill="#4b5563">
+                                        <!-- Top curved rows of dots representing the open book/palm logo -->
+                                        <circle cx="52" cy="12" r="2.2"/><circle cx="62" cy="10" r="2.2"/><circle cx="72" cy="9" r="2.2"/><circle cx="82" cy="9" r="2.2"/><circle cx="92" cy="10" r="2.2"/><circle cx="102" cy="12" r="2.2"/><circle cx="112" cy="15" r="2.2"/><circle cx="122" cy="19" r="2.2"/>
+                                        <circle cx="48" cy="20" r="2.2"/><circle cx="58" cy="17" r="2.2"/><circle cx="68" cy="15" r="2.2"/><circle cx="78" cy="15" r="2.2"/><circle cx="88" cy="16" r="2.2"/><circle cx="98" cy="18" r="2.2"/><circle cx="108" cy="21" r="2.2"/><circle cx="118" cy="25" r="2.2"/>
+                                        <circle cx="52" cy="27" r="2.2"/><circle cx="62" cy="24" r="2.2"/><circle cx="72" cy="22" r="2.2"/><circle cx="82" cy="22" r="2.2"/><circle cx="92" cy="23" r="2.2"/><circle cx="102" cy="25" r="2.2"/><circle cx="112" cy="28" r="2.2"/>
+                                        <circle cx="60" cy="32" r="2.2"/><circle cx="70" cy="30" r="2.2"/><circle cx="80" cy="30" r="2.2"/><circle cx="90" cy="31" r="2.2"/><circle cx="100" cy="33" r="2.2"/>
+                                    </g>
+                                    <text x="90" y="48" text-anchor="middle" font-family="Tajawal, sans-serif" font-size="14" font-weight="800" fill="#1f2937">وزارة التعليم</text>
+                                    <text x="90" y="60" text-anchor="middle" font-family="Inter, sans-serif" font-size="8.5" font-weight="600" fill="#4b5563">Ministry of Education</text>
+                                </svg>
+                                <div class="flex items-center gap-1.5 text-[10.5px] font-bold mt-1">
+                                    <span>غائب</span>
+                                    <span class="w-3.5 h-3.5 rounded-full border border-black inline-block"></span>
+                                </div>
+                            </div>
+
+                            <!-- Left: Student Number & Barcode -->
+                            <div class="w-1/3 flex flex-col items-center">
+                                <div class="bg-[#a3a3a3] text-black text-[10.5px] font-bold text-center w-[92%] py-[2px] mb-1">
+                                    رقم الطالب
+                                </div>
+                                <svg id="${barcodeId}" class="w-full h-11"></svg>
+                                <div class="text-[10.5px] font-bold font-en tracking-[0.22em] mt-0.5">${sId}</div>
+                            </div>
+                        </div>
+
+                        <!-- Student Info Row (Exact Order matching the photo) -->
+                        <div class="flex items-start justify-between text-[11.5px] font-bold px-2 mt-2 mb-1.5">
+                            <div class="text-right space-y-1.5 w-2/3">
+                                <div>اسم الطالب : <span class="font-extrabold mr-1">${sName}</span></div>
+                                <div class="flex items-center gap-12">
+                                    <span>الصف : <span class="font-extrabold mr-1">أول ثانوي</span></span>
+                                    <span>الفصل : <span class="font-extrabold mr-1">${sClass}</span></span>
+                                    <span>اللجنة : <span class="font-extrabold mr-1">${sComm}</span></span>
+                                </div>
+                            </div>
+                            <div class="w-1/3 text-center pt-0.5">
+                                <span class="font-en text-[11.5px] font-bold">2002</span>
+                            </div>
+                        </div>
+
+                        <!-- Handwritten Name & Subject Box (Double thin border effect) -->
+                        <div class="border border-black p-[1.5px] mb-4">
+                            <div class="border border-slate-500 px-2 py-[3px] text-[10.5px] font-bold flex items-center justify-between">
+                                <div class="w-[62%] truncate">اسم الطالب بخط اليد:...................................................................</div>
+                                <div class="w-[38%] text-right truncate">المادة:${subjectName ? `<span class="font-extrabold mr-1">${subjectName}</span>` : '................................'}</div>
+                            </div>
+                        </div>
+
+                        <!-- Main Questions Grid (LTR so True/False is on left & Choose is on right like the image) -->
+                        <div class="flex items-start justify-between gap-4 px-2 mb-4" dir="ltr">
+                            ${tfCount > 0 ? `
+                            <!-- Left: True / False -->
+                            <div class="w-[23%] flex flex-col items-start">
+                                <div class="text-[11.5px] font-bold mb-2 w-[72px] text-center font-en">${tfTitle}</div>
+                                <div class="space-y-0.5 w-[72px]">
+                                    ${tfRows}
+                                </div>
+                            </div>
+                            ` : ''}
+
+                            ${qCount > 0 ? `
+                            <!-- Right: Choose (3 Columns) -->
+                            <div class="${tfCount > 0 ? 'w-[75%]' : 'w-full'}">
+                                <div class="text-[11.5px] font-bold mb-2 text-center font-en">${chooseTitle}</div>
+                                <div class="flex items-start justify-between gap-2 px-1" dir="${lang === 'ar' ? 'rtl' : 'ltr'}">
+                                    ${chooseCols}
+                                </div>
+                            </div>
+                            ` : ''}
+                        </div>
+
+                        ${subjMax > 0 ? `
+                        <!-- Subjective Grading Row -->
+                        <div class="mb-3 text-center">
+                            <div class="text-[11.5px] font-bold mb-2 font-en">Subjective (خاص بالمعلم)</div>
+                            <div class="flex flex-wrap items-center justify-center gap-2.5" dir="ltr">
+                                ${subjHtml}
+                            </div>
+                        </div>
+
+                        <!-- Bottom Lined Box for Subjective Answers -->
+                        <div class="lined-box mt-1.5">
+                            ${Array(15).fill('<div class="lined-box-row"></div>').join('')}
+                        </div>
+                        ` : ''}
+                    </div>
+                `;
+            });
+
+            container.innerHTML = html;
+
+            // Generate real barcodes for each rendered sheet
+            list.forEach((student, idx) => {
+                const sId = String(student[colId] ?? '0000000000').trim() || '0000';
+                try {
+                    JsBarcode(`#barcode-${idx}`, sId, {
+                        format: "CODE128",
+                        displayValue: false,
+                        height: 36,
+                        width: 1.6,
+                        margin: 2
+                    });
+                } catch (e) {
+                    console.warn('Barcode error:', e);
+                }
+            });
+
+            document.getElementById('status-text').innerHTML = `<i class="fa-solid fa-check-circle text-emerald-600 ml-1"></i> تم تجهيز الأوراق المطابقة للنموذج الرسمي ومرتبة حسب اللجان!`;
+            const badge = document.getElementById('sheets-count-badge');
+            badge.textContent = `${list.length} ورقة جاهزة للطباعة`;
+            badge.classList.remove('hidden');
+        }
+
+        // Load sample automatically on first visit so user sees it right away
+        window.onload = function() {
+            loadSampleData();
+        };
+    </script>
+</body>
+</html>
